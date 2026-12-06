@@ -5,31 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Missive API and SmartSuite Integration</title>
     <script src="https://integrations.missiveapp.com/missive.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
-    <link rel="stylesheet" href="missive_integration.css">
-    <script type="module" src="data-management.js"></script>
-    <script type="module" src="data-updates.js"></script>
+    <link rel="stylesheet" href="missive_integration.css?v=2">
+    <script type="module" src="data-management.js?v=2"></script>
 </head>
 <body>
-    <div class="card" id="data-card" style="display;">
-        <button id="refresh-button" style="position: absolute; top: 30px; right: 30px; font-size: 40px; background: none; border: none; cursor: pointer;">
-            ♻︎
-        </button>
+    <div class="card" id="data-card">
+        <button id="refresh-button" class="refresh" title="Refresh">♻︎</button>
         <div class="title" id="card-title">Loading...</div>
-        <a id="card-link-button" href="#" class="link-button" target="_blank" style="display: none;">Open Deal in SmartSuite →</a>
-        <div style="width: 100%; height: 1px; background: #ccc; margin: 20px 0;"></div>
-        <div class="section">
-            <div class="section-title">Status</div>
-            <select id="card-status" class="status open">
+        <div class="meta" id="card-meta"></div>
+
+        <div class="pills">
+            <select id="card-status" class="pill status open" title="Status">
                 <option value="backlog" class="open">Open</option>
                 <option value="in_progress" class="won">Won</option>
                 <option value="ready_for_review" class="lost">Lost</option>
                 <option value="dd43aa26-8d5b-4558-9fe8-a51015b1a67e" class="issues">Issues</option>
             </select>
-        </div>
-        <div class="section">
-            <div class="section-title">Stage</div>
-            <select id="card-stage" class="stage outreach">
+            <select id="card-stage" class="pill stage outreach" title="Stage">
                 <option value="adb874ab-d993-4ea5-bcb7-6d8ef8702eac" class="outreach">Outreach</option>
                 <option value="backlog" class="new">New</option>
                 <option value="in_progress" class="discovery">Discovery Client</option>
@@ -41,26 +33,59 @@
                 <option value="064641c0-6eb0-4091-878f-9e62f1dbadf6" class="invoice_paid">Done Deal</option>
             </select>
         </div>
-        <div style="width: 100%; height: 1px; background: #ccc; margin: 20px 0;"></div>
-        <!-- <div class="section">
-        <div class="section-title">Deal Talent</div>
-            <a id="deal-talent-link" class="link-button" target="_blank" style="display: none;">Open Deal Talent</a>
-        </div> -->
+
+        <div class="section" id="final-section" style="display: none;">
+            <div class="section-title">Final agreed</div>
+            <div class="final" id="final-box"></div>
+        </div>
+
         <div class="section">
-            <div class="section-title">Final Agreed Deliverables</div>
-            <pre class="card-deliverables" id="card-deliverables"></pre>
-        </div> 
+            <div class="section-title">Quotes &amp; offers <button id="log-offer-button" class="small-button">+ Log offer</button></div>
+
+            <form class="offer-form" id="offer-form" autocomplete="off">
+                <div class="row">
+                    <div><label for="of-type">Who</label>
+                        <select id="of-type">
+                            <option value="us">We quoted</option>
+                            <option value="client">Client countered</option>
+                            <option value="talent">Talent asked</option>
+                            <option value="agreed">Agreed ✅</option>
+                        </select></div>
+                    <div><label for="of-date">Date</label><input id="of-date" type="date"></div>
+                </div>
+                <div class="row">
+                    <div class="grow"><label for="of-fee">Fee</label><input id="of-fee" inputmode="decimal" placeholder="5000 (blank on Agreed = latest)"></div>
+                    <div><label for="of-currency">Currency</label>
+                        <select id="of-currency"><option>GBP</option><option>USD</option><option>EUR</option></select></div>
+                </div>
+                <label for="of-deliverables">Deliverables</label>
+                <textarea id="of-deliverables" rows="3" placeholder="One per line&#10;1 × TikTok&#10;2 × IG stories"></textarea>
+                <label for="of-terms">Usage / terms</label>
+                <input id="of-terms" placeholder="1 month paid usage, UK only">
+                <label for="of-note">Note</label>
+                <input id="of-note" placeholder="Optional">
+                <div class="hint">Deliverables and terms are copied from the last round. Links to this email thread automatically.</div>
+                <div class="form-error" id="of-error"></div>
+                <div class="actions">
+                    <button type="button" class="btn" id="of-cancel">Cancel</button>
+                    <button type="submit" class="btn primary" id="of-save">Save</button>
+                </div>
+            </form>
+
+            <div class="summary" id="offer-summary"></div>
+            <ul class="timeline" id="offer-timeline"></ul>
+            <button class="older" id="offer-older" style="display: none;"></button>
+        </div>
+
         <div class="section">
-            <div class="section-title">Deal Tasks</div>
+            <div class="section-title">Deal tasks</div>
             <ul class="tasks" id="card-tasks">
                 <li>Loading...</li>
             </ul>
         </div>
-        <div style="text-align: center; margin-top: 20px; font-size: 24px;">⛔️</div>
     </div>
     <div class="no-records" id="no-records" style="display: none;">
         No SmartSuite Record
     </div>
-    <div class="tech-details" id="tech-details" style="display: none;"></div>
 </body>
 </html>
