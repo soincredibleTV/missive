@@ -1,175 +1,435 @@
-import { callGoogleFunction, updateChecklistField, updateSmartSuiteField } from './data-updates.js';
+import { callGoogleFunction, updateChecklistField, updateSmartSuiteField, createOffer } from './data-updates.js?v=2';
+
+const WON = 'in_progress';
+const TYPE_LABELS = { us: 'We quoted', client: 'Client countered', talent: 'Talent asked', agreed: 'Agreed ✅' };
+const SYMBOLS = { GBP: '£', USD: '$', EUR: '€' };
 
 let currentConversationId = null;
 let currentRecordId = null;
 let currentChecklist = null;
+let currentDeal = null;
+let currentOffers = [];
+let showAllOffers = false;
+let myName = '';
+
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function money(fee, currency) {
+    if (fee === null || fee === undefined || isNaN(fee)) return '';
+    const sym = SYMBOLS[currency] || '';
+    const n = Number(fee);
+    return sym + n.toLocaleString('en-GB', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+}
+
+function shortDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso.length === 10 ? iso + 'T12:00:00' : iso);
+    if (isNaN(d)) return '';
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return d.toLocaleDateString('en-GB', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: '2-digit' });
+}
+
+function todayIso() {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function conversationLink(id) {
+    return id ? `https://mail.missiveapp.com/#inbox/conversations/${id}` : '';
+}
+
+function recordUrl(table, id) {
+    return `https://app.smartsuite.com/sg1uylnz/record/${table}/${id}`;
+}
+
+// ---------- card state ----------
 
 function resetCard() {
-    const title = document.getElementById('card-title');
-    const status = document.getElementById('card-status');
-    const stage = document.getElementById('card-stage');
-    const tasks = document.getElementById('card-tasks');
-    const linkButton = document.getElementById('card-link-button');
-    if (title && status && tasks && stage && linkButton) {
-        title.textContent = 'Loading...';
-        status.className = 'status open';
-        stage.className = 'stage outreach';
-        tasks.innerHTML = '<li>Loading...</li>';
-        linkButton.style.display = 'none';
-        linkButton.href = '#';
-    } else {
-        console.error('resetCard: Elements not found!');
-    }
+    $('card-title').textContent = 'Loading...';
+    $('card-meta').innerHTML = '';
+    $('card-status').className = 'pill status open';
+    $('card-stage').className = 'pill stage outreach';
+    $('card-tasks').innerHTML = '<li>Loading...</li>';
+    $('final-section').style.display = 'none';
+    $('offer-summary').innerHTML = '';
+    $('offer-timeline').innerHTML = '';
+    $('offer-older').style.display = 'none';
+    closeForm();
+    currentDeal = null;
+    currentOffers = [];
+    showAllOffers = false;
 }
 
 function toggleVisibility(visible) {
-    const card = document.getElementById('data-card');
-    const noRecords = document.getElementById('no-records');
-    if (card && noRecords) {
-        card.style.display = visible ? 'block' : 'none';
-        noRecords.style.display = visible ? 'none' : 'block';
-    } else {
-        console.error('toggleVisibility: Elements not found!');
-    }
+    $('data-card').style.display = visible ? 'block' : 'none';
+    $('no-records').style.display = visible ? 'none' : 'block';
 }
 
-function updateStatusClass(newStatus) {
-    const statusElement = document.getElementById('card-status');
-    if (statusElement) {
-        statusElement.className = 'status ' + newStatus;
-    }
-}
+function updateStatusClass(cls) { $('card-status').className = 'pill status ' + cls; }
+function updateStageClass(cls) { $('card-stage').className = 'pill stage ' + cls; }
 
-function updateStageClass(newStage) {
-    const stageElement = document.getElementById('card-stage');
-    if (stageElement) {
-        stageElement.className = 'stage ' + newStage;
-    }
-}
+function isWon() { return $('card-status').value === WON; }
 
 async function fetchFromGoogleCloud(conversationId) {
     try {
         const endpoint = '/api/v1/applications/64bea2c89335ca76865eedef/records/list/';
-        const method = 'POST';
-        const data = { limit: 2 };
-        const result = await callGoogleFunction(endpoint, method, { ...data, filter: { missiveId: conversationId } });
-        if (result.items.length === 0) {
+        const result = await callGoogleFunction(endpoint, 'POST', { limit: 2, filter: { missiveId: conversationId } });
+        if (conversationId !== currentConversationId) return; // the user moved on
+        if (!result.items || result.items.length === 0) {
             toggleVisibility(false);
-        } else {
-            currentRecordId = result.items[0].id;
-            currentChecklist = result.items[0].s7ea226547;
-            updateCard(result.items[0]);
+            return;
         }
+        currentRecordId = result.items[0].id;
+        currentChecklist = result.items[0].s7ea226547;
+        currentDeal = result.items[0];
+        currentOffers = Array.isArray(result.offers) ? normaliseOffers(result.offers) : [];
+        updateCard(result.items[0], result.talent || [], result.offers);
     } catch (error) {
         console.error(error.message);
         toggleVisibility(false);
     }
 }
 
-function updateCard(item) {
-    const titleElement = document.getElementById('card-title');
-    const statusElement = document.getElementById('card-status');
-    const stageElement = document.getElementById('card-stage');
-    const linkButton = document.getElementById('card-link-button');
-    const dealTalentLink = document.getElementById('deal-talent-link');
-    const deliverablesElement = document.getElementById('card-deliverables');
+function updateCard(item, talent, offers) {
+    $('card-title').textContent = item.title || item.s78ba1a556 || 'No Title';
 
-    if (titleElement) titleElement.textContent = item.title || item.s78ba1a556 || 'No Title';
-    if (statusElement) {
-        statusElement.value = item.sb2ebbc694?.value || 'backlog';
-        if (statusElement.selectedIndex >= 0) updateStatusClass(statusElement.options[statusElement.selectedIndex].className);
+    const meta = [];
+    const names = talent.map((t) => t.title).filter(Boolean);
+    if (names.length) {
+        meta.push('Talent: ' + talent.filter((t) => t.title).map((t) =>
+            `<a href="${recordUrl('64c78e3dbca0f13bc0c74d02', t.id)}" target="_blank">${esc(t.title)}</a>`).join(', '));
     }
-    if (stageElement) {
-        stageElement.value = item.status?.value || 'adb874ab-d993-4ea5-bcb7-6d8ef8702eac';
-        if (stageElement.selectedIndex >= 0) updateStageClass(stageElement.options[stageElement.selectedIndex].className);
+    meta.push(`<a href="${esc(item.s3e0bfef87 || recordUrl('64bea2c89335ca76865eedef', item.id))}" target="_blank">Open in SmartSuite ↗</a>`);
+    const jobs = Array.isArray(item.s0g5s5uo) ? item.s0g5s5uo : [];
+    jobs.slice(0, 3).forEach((jobId, i) => {
+        meta.push(`<a href="${recordUrl('64d0fee58639e267234b5c89', jobId)}" target="_blank">Job${jobs.length > 1 ? ' ' + (i + 1) : ''} ↗</a>`);
+    });
+    $('card-meta').innerHTML = meta.join(' · ');
+
+    const statusEl = $('card-status');
+    statusEl.value = item.sb2ebbc694?.value || 'backlog';
+    if (statusEl.selectedIndex >= 0) updateStatusClass(statusEl.options[statusEl.selectedIndex].className);
+
+    const stageEl = $('card-stage');
+    stageEl.value = item.status?.value || 'adb874ab-d993-4ea5-bcb7-6d8ef8702eac';
+    if (stageEl.selectedIndex >= 0) updateStageClass(stageEl.options[stageEl.selectedIndex].className);
+
+    renderOffers(offers === null);
+    renderTasks(item);
+}
+
+// ---------- quotes & offers ----------
+
+function normaliseOffers(list) {
+    return (list || []).map((o) => ({
+        ...o,
+        date: o.date ? String(o.date).slice(0, 10) : null,
+        missiveLink: Array.isArray(o.missiveLink) ? (o.missiveLink[0] || '') : (o.missiveLink || ''),
+    }));
+}
+
+function offerTime(o) {
+    return (o.date || '') + '|' + (o.created || '');
+}
+
+function renderOffers(loadFailed) {
+    const timeline = $('offer-timeline');
+    const summary = $('offer-summary');
+    const older = $('offer-older');
+    const offers = [...currentOffers].sort((a, b) => (offerTime(a) < offerTime(b) ? 1 : -1)); // newest first
+
+    renderFinal(offers);
+
+    if (loadFailed) {
+        summary.innerHTML = '';
+        timeline.innerHTML = '<li class="empty">Couldn’t load the quote history. Try ♻︎.</li>';
+        older.style.display = 'none';
+        return;
     }
-    if (linkButton) {
-        linkButton.style.display = 'inline-block';
-        linkButton.href = item.s3e0bfef87 || '#';
-        linkButton.innerHTML = '<span>Open Deal in SmartSuite →</span>';
+    if (!offers.length) {
+        summary.innerHTML = '';
+        timeline.innerHTML = '<li class="empty">No quotes logged yet.</li>';
+        older.style.display = 'none';
+        return;
     }
-    if (dealTalentLink && item.s08idf3s) {
-        dealTalentLink.href = `https://app.smartsuite.com/sg1uylnz/solution/64bea2c89335ca76865eede2/64c78e3dbca0f13bc0c74d02/677c4c18bbf5c33572a47406?editRecord=${item.s08idf3s}`;
-        dealTalentLink.style.display = 'inline-block'; 
-        dealTalentLink.textContent = 'Open Deal Talent'; 
+
+    // Summary: first quote vs latest, and number of rounds.
+    const withFee = offers.filter((o) => o.fee !== null);
+    if (withFee.length) {
+        const latest = withFee[0];
+        const oldestFirst = [...withFee].reverse();
+        const first = oldestFirst.find((o) => o.type === 'us') || oldestFirst[0];
+        let delta = '';
+        if (first !== latest && first.currency === latest.currency && first.fee) {
+            const pct = Math.round(((latest.fee - first.fee) / first.fee) * 100);
+            delta = pct === 0 ? 'same as first' : `${pct > 0 ? '+' : '−'}${Math.abs(pct)}% vs first`;
+        }
+        summary.innerHTML =
+            `<div class="stat"><div class="k">First quote</div><div class="v">${esc(money(first.fee, first.currency))}</div></div>` +
+            `<div class="stat"><div class="k">Latest</div><div class="v">${esc(money(latest.fee, latest.currency))}</div>${delta ? `<div class="d">${delta}</div>` : ''}</div>` +
+            `<div class="stat"><div class="k">Rounds</div><div class="v">${offers.length}</div></div>`;
+    } else {
+        summary.innerHTML = '';
     }
-    if (deliverablesElement) {
-        deliverablesElement.textContent = item.sb331e5b68 || 'No Deliverables';
+
+    // Once won, show only the latest round until asked for the rest.
+    const collapse = isWon() && !showAllOffers && offers.length > 1;
+    const shown = collapse ? offers.slice(0, 1) : offers;
+    timeline.innerHTML = shown.map((o) => entryHtml(o, offers)).join('');
+    if (collapse) {
+        older.textContent = `Show ${offers.length - 1} earlier round${offers.length > 2 ? 's' : ''} ▾`;
+        older.style.display = 'block';
+    } else {
+        older.style.display = 'none';
     }
-    const tasksElement = document.getElementById('card-tasks');
+}
+
+function entryHtml(o, offers) {
+    // Change in fee against the previous round with a fee in the same currency.
+    const idx = offers.indexOf(o);
+    const prev = offers.slice(idx + 1).find((p) => p.fee !== null && p.currency === o.currency);
+    let chg = '';
+    if (o.fee !== null && prev && prev.fee !== o.fee) {
+        const d = o.fee - prev.fee;
+        chg = `<span class="chg ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${esc(money(Math.abs(d), o.currency))}</span>`;
+    }
+    const lines = (o.deliverables || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const links = [];
+    if (o.missiveLink) links.push(`<a href="${esc(o.missiveLink)}" target="_blank">View email ↗</a>`);
+    links.push(`<a href="${recordUrl('6b15e5b1b2aa5340a2fed274', o.id)}" target="_blank">Edit</a>`);
+    const type = TYPE_LABELS[o.type] ? o.type : 'us';
+    return `<li class="entry ${type}">
+        <div class="top"><span class="who">${TYPE_LABELS[type]}</span><span class="date">${esc(shortDate(o.date || o.created))}</span></div>
+        ${o.fee !== null ? `<div class="fee">${esc(money(o.fee, o.currency))} ${chg}</div>` : ''}
+        ${lines.length ? `<ul class="dl">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+        ${o.terms ? `<div class="terms">${esc(o.terms)}</div>` : ''}
+        ${o.note ? `<div class="note">${esc(o.note)}</div>` : ''}
+        <div class="links">${links.join('')}${o.loggedBy ? `<span class="by">${esc(o.loggedBy)}</span>` : ''}</div>
+    </li>`;
+}
+
+function renderFinal(offersNewestFirst) {
+    const section = $('final-section');
+    if (!isWon() || !currentDeal) {
+        section.style.display = 'none';
+        return;
+    }
+    const agreed = offersNewestFirst.find((o) => o.type === 'agreed');
+    let html = '';
+    if (agreed) {
+        // An "Agreed" row may carry only the fee; take deliverables and terms from the last round that had them.
+        const fromIdx = offersNewestFirst.indexOf(agreed);
+        const withDl = offersNewestFirst.slice(fromIdx).find((o) => o.deliverables);
+        const withTerms = offersNewestFirst.slice(fromIdx).find((o) => o.terms);
+        const withFee = offersNewestFirst.slice(fromIdx).find((o) => o.fee !== null);
+        const lines = ((withDl && withDl.deliverables) || '').split('\n').map((l) => l.trim()).filter(Boolean);
+        html += `<div class="fee">${withFee ? esc(money(withFee.fee, withFee.currency)) : ''} <span class="sub">· agreed ${esc(shortDate(agreed.date || agreed.created))}</span></div>`;
+        if (lines.length) html += `<ul class="dl">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+        if (withTerms) html += `<div class="terms">${esc(withTerms.terms)}</div>`;
+    } else if (currentDeal.sb331e5b68) {
+        html += `<pre>${esc(currentDeal.sb331e5b68)}</pre>`;
+    } else {
+        html += '<div class="empty">Nothing agreed logged yet. Use “+ Log offer” → Agreed.</div>';
+    }
+    $('final-box').innerHTML = html;
+    section.style.display = 'block';
+}
+
+// ---------- log offer form ----------
+
+function openForm() {
+    const offers = [...currentOffers].sort((a, b) => (offerTime(a) < offerTime(b) ? 1 : -1));
+    const last = offers[0];
+    const lastDl = offers.find((o) => o.deliverables);
+    const lastTerms = offers.find((o) => o.terms);
+    $('of-type').value = last ? (last.type === 'us' ? 'client' : 'us') : 'us';
+    $('of-date').value = todayIso();
+    $('of-fee').value = '';
+    $('of-currency').value = (last && last.currency) || 'GBP';
+    $('of-deliverables').value = (lastDl && lastDl.deliverables) || '';
+    $('of-terms').value = (lastTerms && lastTerms.terms) || '';
+    $('of-note').value = '';
+    $('of-error').textContent = '';
+    $('offer-form').classList.add('open');
+    $('of-fee').focus();
+}
+
+function closeForm() {
+    $('offer-form').classList.remove('open');
+}
+
+async function saveOffer(event) {
+    event.preventDefault();
+    if (!currentRecordId) return;
+    let feeText = $('of-fee').value.replace(/[^0-9.]/g, '');
+    const type = $('of-type').value;
+    if (!feeText && type === 'agreed') {
+        // "Agreed" with no fee means the latest offer was accepted as it stands.
+        const latest = [...currentOffers].sort((a, b) => (offerTime(a) < offerTime(b) ? 1 : -1)).find((o) => o.fee !== null);
+        if (latest) {
+            feeText = String(latest.fee);
+            $('of-currency').value = latest.currency;
+        }
+    }
+    if (!feeText && type !== 'agreed') {
+        $('of-error').textContent = 'Add the fee for this round.';
+        $('of-fee').focus();
+        return;
+    }
+    const save = $('of-save');
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    $('of-error').textContent = '';
+    try {
+        const offers = await createOffer({
+            dealId: currentRecordId,
+            type,
+            fee: feeText ? Number(feeText) : null,
+            currency: $('of-currency').value,
+            date: $('of-date').value,
+            deliverables: $('of-deliverables').value,
+            terms: $('of-terms').value,
+            note: $('of-note').value,
+            missiveLink: conversationLink(currentConversationId),
+            loggedBy: myName,
+        });
+        currentOffers = normaliseOffers(offers);
+        closeForm();
+        renderOffers(false);
+    } catch (error) {
+        console.error(error);
+        $('of-error').textContent = 'Couldn’t save. Check your connection and try again.';
+    } finally {
+        save.disabled = false;
+        save.textContent = 'Save';
+    }
+}
+
+// ---------- deal tasks ----------
+
+function renderTasks(item) {
+    const tasksElement = $('card-tasks');
     tasksElement.innerHTML = '';
-    item.s7ea226547?.items.forEach(task => {
+    const items = item.s7ea226547?.items || [];
+    if (!items.length) {
+        tasksElement.innerHTML = '<li class="empty">No tasks.</li>';
+        return;
+    }
+    items.forEach((task) => {
         const li = document.createElement('li');
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = task.completed;
         checkbox.dataset.taskId = task.id;
         checkbox.addEventListener('change', async (event) => {
-            const checkbox = event.target;
-            const taskId = checkbox.dataset.taskId;
-            const newCompletedStatus = checkbox.checked;
-            const previousChecklist = { ...currentChecklist };
+            const taskId = event.target.dataset.taskId;
+            const done = event.target.checked;
+            const previous = JSON.parse(JSON.stringify(currentChecklist));
             const now = new Date().toISOString();
-            currentChecklist.items = currentChecklist.items.map(item => {
-                if (item.id === taskId) {
-                    return { ...item, completed: newCompletedStatus, completed_at: newCompletedStatus ? now : null };
-                }
-                return item;
-            });
-            currentChecklist.completed_items = currentChecklist.items.filter(item => item.completed).length;
-
+            currentChecklist.items = currentChecklist.items.map((t) =>
+                t.id === taskId ? { ...t, completed: done, completed_at: done ? now : null } : t);
+            currentChecklist.completed_items = currentChecklist.items.filter((t) => t.completed).length;
             try {
-                await updateChecklistField(currentChecklist, currentRecordId, taskId, newCompletedStatus);
-                console.log('Checklist updated for task ' + taskId);
+                await updateChecklistField(currentChecklist, currentRecordId);
             } catch (error) {
                 console.error('Failed to update task: ', error);
-                currentChecklist = previousChecklist;
+                currentChecklist = previous;
+                event.target.checked = !done;
             }
         });
         const span = document.createElement('span');
-        span.innerHTML = task.content.preview;
+        span.innerHTML = task.content?.preview || '';
         li.appendChild(checkbox);
         li.appendChild(span);
         tasksElement.appendChild(li);
     });
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    Missive.on('change:conversations', (ids) => {
-        Missive.fetchConversations(ids).then((conversations) => {
-            if (conversations.length !== 1) {
+// ---------- wiring ----------
+
+async function loadMyName() {
+    try {
+        if (typeof Missive === 'undefined' || !Missive.fetchUsers) return;
+        const users = await Missive.fetchUsers();
+        const me = (users || []).find((u) => u.me);
+        if (me) myName = me.first_name || me.display_name || me.email || '';
+    } catch (e) {
+        console.warn('Could not read the Missive user', e);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    if (typeof Missive !== 'undefined') {
+        loadMyName();
+        Missive.on('change:conversations', (ids) => {
+            Missive.fetchConversations(ids).then((conversations) => {
+                if (conversations.length !== 1) {
+                    currentConversationId = null;
+                    resetCard();
+                    toggleVisibility(false);
+                    return;
+                }
+                const conversationId = conversations[0].id;
+                if (currentConversationId === conversationId) return;
+                currentConversationId = conversationId;
                 resetCard();
-                toggleVisibility(false);
-                return;
-            }
-            const conversationId = conversations[0].id;
-            if (currentConversationId === conversationId) return;
-            currentConversationId = conversationId;
-            resetCard();
-            toggleVisibility(true);
-            fetchFromGoogleCloud(conversationId);
+                toggleVisibility(true);
+                fetchFromGoogleCloud(conversationId);
+            });
         });
-    });
+    }
 
-    document.getElementById('card-status').addEventListener('change', (event) => {
-        const newValue = event.target.value;
-        updateSmartSuiteField(currentRecordId, 'sb2ebbc694', newValue);
+    $('card-status').addEventListener('change', (event) => {
+        const previous = currentDeal?.sb2ebbc694?.value;
         updateStatusClass(event.target.options[event.target.selectedIndex].className);
+        renderOffers(false);
+        updateSmartSuiteField(currentRecordId, 'sb2ebbc694', event.target.value)
+            .then(() => { if (currentDeal) currentDeal.sb2ebbc694 = { value: event.target.value }; })
+            .catch(() => {
+                if (previous) {
+                    event.target.value = previous;
+                    updateStatusClass(event.target.options[event.target.selectedIndex].className);
+                    renderOffers(false);
+                }
+                alertInline('Couldn’t change the status. Try again.');
+            });
     });
 
-    document.getElementById('card-stage').addEventListener('change', (event) => {
-        const newValue = event.target.value;
-        updateSmartSuiteField(currentRecordId, 'status', newValue);
+    $('card-stage').addEventListener('change', (event) => {
+        const previous = currentDeal?.status?.value;
         updateStageClass(event.target.options[event.target.selectedIndex].className);
+        updateSmartSuiteField(currentRecordId, 'status', event.target.value)
+            .then(() => { if (currentDeal) currentDeal.status = { value: event.target.value }; })
+            .catch(() => {
+                if (previous) {
+                    event.target.value = previous;
+                    updateStageClass(event.target.options[event.target.selectedIndex].className);
+                }
+                alertInline('Couldn’t change the stage. Try again.');
+            });
     });
 
-    document.getElementById('refresh-button').addEventListener('click', function() {
+    $('refresh-button').addEventListener('click', () => {
+        if (!currentConversationId) return;
         resetCard();
         toggleVisibility(true);
-        if (currentConversationId) {
-            fetchFromGoogleCloud(currentConversationId);
-        }
+        fetchFromGoogleCloud(currentConversationId);
     });
+
+    $('log-offer-button').addEventListener('click', () => {
+        if ($('offer-form').classList.contains('open')) closeForm(); else openForm();
+    });
+    $('of-cancel').addEventListener('click', closeForm);
+    $('offer-form').addEventListener('submit', saveOffer);
+    $('offer-older').addEventListener('click', () => { showAllOffers = true; renderOffers(false); });
 });
+
+function alertInline(message) {
+    $('card-meta').insertAdjacentHTML('beforeend', `<div class="form-error">${esc(message)}</div>`);
+}
 
 export { resetCard, toggleVisibility, updateStatusClass, updateStageClass, fetchFromGoogleCloud, updateCard };
