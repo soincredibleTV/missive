@@ -34,4 +34,15 @@ async function createOffer(offer) {
     return result.offers || [];
 }
 
-export { callGoogleFunction, updateChecklistField, updateSmartSuiteField, createOffer };
+// Confirm or dismiss a Claude-suggested round. Returns the updated offer list.
+async function reviewOffer(dealId, offerId, review) {
+    const result = await callGoogleFunction('offers', 'POST', { action: 'reviewOffer', dealId, offerId, review });
+    return result.offers || [];
+}
+
+// Save several editable deal fields at once (e.g. Lost Reason + Lost Notes).
+async function updateDealFields(recordId, fields) {
+    return callGoogleFunction(`/api/v1/applications/${DEALS_TABLE}/records/${recordId}`, 'PATCH', { recordId, fields });
+}
+
+export { callGoogleFunction, updateChecklistField, updateSmartSuiteField, createOffer, reviewOffer, updateDealFields };
