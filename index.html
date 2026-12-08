@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Missive API and SmartSuite Integration</title>
     <script src="https://integrations.missiveapp.com/missive.js"></script>
-    <link rel="stylesheet" href="missive_integration.css?v=2">
-    <script type="module" src="data-management.js?v=2"></script>
+    <link rel="stylesheet" href="missive_integration.css?v=3">
+    <script type="module" src="data-management.js?v=3"></script>
 </head>
 <body>
     <div class="card" id="data-card">
@@ -34,6 +34,33 @@
             </select>
         </div>
 
+
+        <div class="section" id="lost-section" style="display: none;">
+            <div class="section-title">Lost reason</div>
+            <div class="lost-box">
+                <select id="lost-reason">
+                    <option value="">Choose a reason…</option>
+                    <option value="c10f7b51-653a-40c9-8973-d5fb7c4bb1bc">👩🏻‍💻 Agency 🫨 Dropped Ball</option>
+                    <option value="4ab2e44a-274b-402d-a839-5cce7cf8bf0f">👩🏻‍💻 Agency - Not a Good Opp</option>
+                    <option value="ZlX2v">👔 Client ❄️ Gone Cold</option>
+                    <option value="883a819b-f3e2-4c72-84da-d5103ce9b056">👔 Client 🦄 Chose Alternate Talent</option>
+                    <option value="68GzX">👔 Client 🚧 Pulled Campaign/Project</option>
+                    <option value="oTZtj">👔 Client 👹 Talent Disrepute</option>
+                    <option value="cf077b3c-ca32-4b41-8548-f9e317ac0bfc">👔 Client - Talent Competitor Conflict</option>
+                    <option value="pURIq">👔 Client 📈 Rate Too High</option>
+                    <option value="v12AS">👔 Client 📊 Demographics or Insights</option>
+                    <option value="djEda">🤹‍♂️ Talent 📞 Not Responsive</option>
+                    <option value="7b589186-403f-42d2-8629-37d405ca0a6e">🤹‍♂️ Talent 👖 Not a good fit</option>
+                    <option value="k4lxs">🤹‍♂️ Talent 📆 Schedule too busy</option>
+                    <option value="y3jol">🤹‍♂️ Talent 📉 Fee too low</option>
+                    <option value="zwIRN">🤹‍♂️ Talent 📦 Failed to Deliver</option>
+                    <option value="EKZOR">Studios - Visions didn't align</option>
+                </select>
+                <textarea id="lost-notes" rows="2" maxlength="250" placeholder="Lost notes (optional)"></textarea>
+                <div class="actions"><span class="saved" id="lost-saved"></span><button type="button" class="btn primary" id="lost-save">Save</button></div>
+            </div>
+        </div>
+
         <div class="section" id="final-section" style="display: none;">
             <div class="section-title">Final agreed</div>
             <div class="final" id="final-box"></div>
@@ -53,18 +80,22 @@
                         </select></div>
                     <div><label for="of-date">Date</label><input id="of-date" type="date"></div>
                 </div>
+                <div id="of-talent-row" style="display: none;">
+                    <label for="of-talent">Talent</label>
+                    <select id="of-talent"></select>
+                </div>
                 <div class="row">
                     <div class="grow"><label for="of-fee">Fee</label><input id="of-fee" inputmode="decimal" placeholder="5000 (blank on Agreed = latest)"></div>
                     <div><label for="of-currency">Currency</label>
                         <select id="of-currency"><option>GBP</option><option>USD</option><option>EUR</option></select></div>
                 </div>
                 <label for="of-deliverables">Deliverables</label>
-                <textarea id="of-deliverables" rows="3" placeholder="One per line&#10;1 × TikTok&#10;2 × IG stories"></textarea>
-                <label for="of-terms">Usage / terms</label>
-                <input id="of-terms" placeholder="1 month paid usage, UK only">
+                <textarea id="of-deliverables" rows="3" placeholder="One per line, with price if known&#10;1 × TikTok – £1,500&#10;2 × IG stories – £500"></textarea>
+                <label for="of-terms">Usage &amp; exclusivity</label>
+                <input id="of-terms" placeholder="1 month paid usage, UK · no exclusivity">
                 <label for="of-note">Note</label>
                 <input id="of-note" placeholder="Optional">
-                <div class="hint">Deliverables and terms are copied from the last round. Links to this email thread automatically.</div>
+                <div class="hint">Deliverables and usage are copied from the last round. Links to this email thread automatically.</div>
                 <div class="form-error" id="of-error"></div>
                 <div class="actions">
                     <button type="button" class="btn" id="of-cancel">Cancel</button>

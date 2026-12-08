@@ -1,6 +1,7 @@
-import { callGoogleFunction, updateChecklistField, updateSmartSuiteField, createOffer } from './data-updates.js?v=2';
+import { callGoogleFunction, updateChecklistField, updateSmartSuiteField, createOffer, reviewOffer, updateDealFields } from './data-updates.js?v=3';
 
 const WON = 'in_progress';
+const LOST = 'ready_for_review';
 const TYPE_LABELS = { us: 'We quoted', client: 'Client countered', talent: 'Talent asked', agreed: 'Agreed ✅' };
 const SYMBOLS = { GBP: '£', USD: '$', EUR: '€' };
 
@@ -11,6 +12,7 @@ let currentDeal = null;
 let currentOffers = [];
 let showAllOffers = false;
 let myName = '';
+let currentTalent = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -55,6 +57,9 @@ function resetCard() {
     $('card-stage').className = 'pill stage outreach';
     $('card-tasks').innerHTML = '<li>Loading...</li>';
     $('final-section').style.display = 'none';
+    $('lost-section').style.display = 'none';
+    $('lost-saved').textContent = '';
+    currentTalent = [];
     $('offer-summary').innerHTML = '';
     $('offer-timeline').innerHTML = '';
     $('offer-older').style.display = 'none';
@@ -87,6 +92,7 @@ async function fetchFromGoogleCloud(conversationId) {
         currentChecklist = result.items[0].s7ea226547;
         currentDeal = result.items[0];
         currentOffers = Array.isArray(result.offers) ? normaliseOffers(result.offers) : [];
+        currentTalent = (result.talent || []).filter((t) => t.title);
         updateCard(result.items[0], result.talent || [], result.offers);
     } catch (error) {
         console.error(error.message);
@@ -118,8 +124,37 @@ function updateCard(item, talent, offers) {
     stageEl.value = item.status?.value || 'adb874ab-d993-4ea5-bcb7-6d8ef8702eac';
     if (stageEl.selectedIndex >= 0) updateStageClass(stageEl.options[stageEl.selectedIndex].className);
 
+    $('lost-reason').value = item.sbcd6be59a || '';
+    $('lost-notes').value = item.sfd430b782 || '';
+    renderLost();
+
     renderOffers(offers === null);
     renderTasks(item);
+}
+
+function talentName(id) {
+    const t = currentTalent.find((x) => x.id === id);
+    return t ? t.title : '';
+}
+
+function renderLost() {
+    $('lost-section').style.display = $('card-status').value === LOST ? 'block' : 'none';
+}
+
+async function saveLost() {
+    if (!currentRecordId) return;
+    const btn = $('lost-save');
+    btn.disabled = true;
+    $('lost-saved').textContent = 'Saving\u2026';
+    try {
+        await updateDealFields(currentRecordId, { sbcd6be59a: $('lost-reason').value || null, sfd430b782: $('lost-notes').value.trim() });
+        $('lost-saved').textContent = 'Saved \u2713';
+    } catch (e) {
+        console.error(e);
+        $('lost-saved').textContent = 'Couldn\u2019t save';
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 // ---------- quotes & offers ----------
@@ -146,7 +181,7 @@ function renderOffers(loadFailed) {
 
     if (loadFailed) {
         summary.innerHTML = '';
-        timeline.innerHTML = '<li class="empty">Couldn’t load the quote history. Try ♻︎.</li>';
+        timeline.innerHTML = '<li class="empty">Couldn\u2019t load the quote history. Try ♻︎.</li>';
         older.style.display = 'none';
         return;
     }
@@ -164,7 +199,7 @@ function renderOffers(loadFailed) {
         const oldestFirst = [...withFee].reverse();
         const first = oldestFirst.find((o) => o.type === 'us') || oldestFirst[0];
         let delta = '';
-        if (first !== latest && first.currency === latest.currency && first.fee) {
+        if (first !== latest && first.currency === latest.currency && first.fee && (first.talentId || '') === (latest.talentId || '')) {
             const pct = Math.round(((latest.fee - first.fee) / first.fee) * 100);
             delta = pct === 0 ? 'same as first' : `${pct > 0 ? '+' : '−'}${Math.abs(pct)}% vs first`;
         }
@@ -191,7 +226,7 @@ function renderOffers(loadFailed) {
 function entryHtml(o, offers) {
     // Change in fee against the previous round with a fee in the same currency.
     const idx = offers.indexOf(o);
-    const prev = offers.slice(idx + 1).find((p) => p.fee !== null && p.currency === o.currency);
+    const prev = offers.slice(idx + 1).find((p) => p.fee !== null && p.currency === o.currency && (p.talentId || '') === (o.talentId || ''));
     let chg = '';
     if (o.fee !== null && prev && prev.fee !== o.fee) {
         const d = o.fee - prev.fee;
@@ -202,13 +237,18 @@ function entryHtml(o, offers) {
     if (o.missiveLink) links.push(`<a href="${esc(o.missiveLink)}" target="_blank">View email ↗</a>`);
     links.push(`<a href="${recordUrl('6b15e5b1b2aa5340a2fed274', o.id)}" target="_blank">Edit</a>`);
     const type = TYPE_LABELS[o.type] ? o.type : 'us';
-    return `<li class="entry ${type}">
-        <div class="top"><span class="who">${TYPE_LABELS[type]}</span><span class="date">${esc(shortDate(o.date || o.created))}</span></div>
+    const suggested = o.review === 'suggested';
+    const tName = o.talentId ? talentName(o.talentId) : '';
+    const tag = tName && currentTalent.length > 1 ? `<span class="talent-tag">${esc(tName)}</span>` : '';
+    const review = suggested ? `<div class="review">Suggested by Claude <button class="ok" data-review="confirmed" data-id="${esc(o.id)}">\u2713 Confirm</button><button data-review="dismissed" data-id="${esc(o.id)}">\u2715 Dismiss</button></div>` : '';
+    return `<li class="entry ${type}${suggested ? ' suggested' : ''}">
+        <div class="top"><span class="who">${TYPE_LABELS[type]}${tag}</span><span class="date">${esc(shortDate(o.date || o.created))}</span></div>
         ${o.fee !== null ? `<div class="fee">${esc(money(o.fee, o.currency))} ${chg}</div>` : ''}
         ${lines.length ? `<ul class="dl">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
         ${o.terms ? `<div class="terms">${esc(o.terms)}</div>` : ''}
         ${o.note ? `<div class="note">${esc(o.note)}</div>` : ''}
         <div class="links">${links.join('')}${o.loggedBy ? `<span class="by">${esc(o.loggedBy)}</span>` : ''}</div>
+        ${review}
     </li>`;
 }
 
@@ -218,8 +258,25 @@ function renderFinal(offersNewestFirst) {
         section.style.display = 'none';
         return;
     }
-    const agreed = offersNewestFirst.find((o) => o.type === 'agreed');
+    const agreedAll = offersNewestFirst.filter((o) => o.type === 'agreed');
+    const keys = [...new Set(agreedAll.map((o) => o.talentId || ''))];
     let html = '';
+    if (keys.length > 1) {
+        keys.forEach((k) => {
+            const a = agreedAll.find((o) => (o.talentId || '') === k);
+            const pool = offersNewestFirst.slice(offersNewestFirst.indexOf(a)).filter((o) => (o.talentId || '') === k);
+            const dl = pool.find((o) => o.deliverables);
+            const fee = pool.find((o) => o.fee !== null);
+            html += `<div class="final-talent"><div class="fee">${esc(talentName(k) || 'Package')} \u00b7 ${fee ? esc(money(fee.fee, fee.currency)) : ''}</div>`;
+            const lines = ((dl && dl.deliverables) || '').split('\n').map((l) => l.trim()).filter(Boolean);
+            if (lines.length) html += `<ul class="dl">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+            html += '</div>';
+        });
+        $('final-box').innerHTML = html;
+        section.style.display = 'block';
+        return;
+    }
+    const agreed = agreedAll[0];
     if (agreed) {
         // An "Agreed" row may carry only the fee; take deliverables and terms from the last round that had them.
         const fromIdx = offersNewestFirst.indexOf(agreed);
@@ -254,6 +311,10 @@ function openForm() {
     $('of-terms').value = (lastTerms && lastTerms.terms) || '';
     $('of-note').value = '';
     $('of-error').textContent = '';
+    const sel = $('of-talent');
+    sel.innerHTML = '<option value="">All talent / package</option>' + currentTalent.map((t) => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('');
+    sel.value = currentTalent.length === 1 ? currentTalent[0].id : ((last && last.talentId) || '');
+    $('of-talent-row').style.display = currentTalent.length > 1 ? 'block' : 'none';
     $('offer-form').classList.add('open');
     $('of-fee').focus();
 }
@@ -287,6 +348,7 @@ async function saveOffer(event) {
     try {
         const offers = await createOffer({
             dealId: currentRecordId,
+            talentId: $('of-talent').value,
             type,
             fee: feeText ? Number(feeText) : null,
             currency: $('of-currency').value,
@@ -302,7 +364,7 @@ async function saveOffer(event) {
         renderOffers(false);
     } catch (error) {
         console.error(error);
-        $('of-error').textContent = 'Couldn’t save. Check your connection and try again.';
+        $('of-error').textContent = 'Couldn\u2019t save. Check your connection and try again.';
     } finally {
         save.disabled = false;
         save.textContent = 'Save';
@@ -387,6 +449,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const previous = currentDeal?.sb2ebbc694?.value;
         updateStatusClass(event.target.options[event.target.selectedIndex].className);
         renderOffers(false);
+        renderLost();
         updateSmartSuiteField(currentRecordId, 'sb2ebbc694', event.target.value)
             .then(() => { if (currentDeal) currentDeal.sb2ebbc694 = { value: event.target.value }; })
             .catch(() => {
@@ -394,8 +457,9 @@ document.addEventListener('DOMContentLoaded', function () {
                     event.target.value = previous;
                     updateStatusClass(event.target.options[event.target.selectedIndex].className);
                     renderOffers(false);
+                    renderLost();
                 }
-                alertInline('Couldn’t change the status. Try again.');
+                alertInline('Couldn\u2019t change the status. Try again.');
             });
     });
 
@@ -409,7 +473,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     event.target.value = previous;
                     updateStageClass(event.target.options[event.target.selectedIndex].className);
                 }
-                alertInline('Couldn’t change the stage. Try again.');
+                alertInline('Couldn\u2019t change the stage. Try again.');
             });
     });
 
@@ -426,6 +490,21 @@ document.addEventListener('DOMContentLoaded', function () {
     $('of-cancel').addEventListener('click', closeForm);
     $('offer-form').addEventListener('submit', saveOffer);
     $('offer-older').addEventListener('click', () => { showAllOffers = true; renderOffers(false); });
+    $('lost-save').addEventListener('click', saveLost);
+    $('offer-timeline').addEventListener('click', async (event) => {
+        const btn = event.target.closest('button[data-review]');
+        if (!btn || !currentRecordId) return;
+        const box = btn.parentElement;
+        box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+            currentOffers = normaliseOffers(await reviewOffer(currentRecordId, btn.dataset.id, btn.dataset.review));
+            renderOffers(false);
+        } catch (e) {
+            console.error(e);
+            box.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+            box.insertAdjacentHTML('beforeend', '<span class="form-error">Couldn\u2019t save</span>');
+        }
+    });
 });
 
 function alertInline(message) {
